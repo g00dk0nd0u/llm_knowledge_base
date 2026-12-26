@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -282,9 +283,9 @@ def _previous_documents(
 def _has_pdf_table_capability(database: Path) -> bool:
     """Report the already-validated optional capability without migrating it."""
     try:
-        with sqlite3.connect(
+        with closing(sqlite3.connect(
             f"file:{database.resolve()}?mode=ro", uri=True
-        ) as connection:
+        )) as connection:
             present = {
                 row[0]
                 for row in connection.execute(

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import fitz
@@ -91,7 +92,7 @@ def _canonical_tables(database: Path) -> dict[str, list[tuple]]:
         "search_content": "record_kind,record_id",
     }
     result: dict[str, list[tuple]] = {}
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         for table, order_by in ordering.items():
             columns = [
                 row[1]
@@ -105,7 +106,7 @@ def _canonical_tables(database: Path) -> dict[str, list[tuple]]:
 
 
 def _document_table_rows(database: Path, identity: str) -> dict[str, list[tuple]]:
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         document_id = connection.execute(
             "SELECT id FROM documents WHERE identity=?", (identity,)
         ).fetchone()[0]
@@ -134,7 +135,7 @@ def _legacy_table_project(tmp_path: Path) -> tuple[Path, Path]:
     database = build_pdf_project_database(
         tmp_path, Path("projects/example"), tmp_path / "legacy-project.sqlite"
     )
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("DROP TABLE pdf_table_cell_spans")
         connection.execute("DROP TABLE pdf_table_cells")
         connection.execute("DROP TABLE pdf_tables")
@@ -153,7 +154,7 @@ def test_legacy_without_table_capability_noop_is_byte_preserving(
     assert result.added == result.changed == result.removed == ()
     assert result.unchanged == ("projects/example/source/a.pdf",)
     assert database.read_bytes() == original
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         names = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
@@ -180,7 +181,7 @@ def test_legacy_without_table_capability_mutation_requires_full_rebuild(
         "complete PDF table capability"
     )
     assert database.read_bytes() == original
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         names = {row[0] for row in connection.execute(
             "SELECT name FROM sqlite_master WHERE type='table'"
         )}
@@ -197,7 +198,7 @@ def test_real_tables_incremental_update_matches_full_rebuild(tmp_path: Path) -> 
     database = build_pdf_project_database(
         tmp_path, Path("projects/example"), tmp_path / "project-tables.sqlite"
     )
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         assert all(connection.execute(f"SELECT count(*) FROM {table}").fetchone()[0] > 0
                    for table in ("pdf_tables", "pdf_table_cells", "pdf_table_cell_spans"))
     stable_before = _document_table_rows(database, "projects/example/source/b.pdf")
@@ -218,7 +219,7 @@ def test_real_tables_incremental_update_matches_full_rebuild(tmp_path: Path) -> 
     new_a = _document_table_rows(database, "projects/example/source/a.pdf")
     new_c = _document_table_rows(database, "projects/example/source/c.pdf")
     assert all(new_a.values()) and all(new_c.values())
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         current_ids = {row[0] for row in connection.execute("SELECT id FROM pdf_tables")}
         assert current_ids.isdisjoint(row[0] for row in old_a["pdf_tables"])
         assert current_ids.isdisjoint(row[0] for row in old_d["pdf_tables"])
@@ -388,7 +389,7 @@ def test_all_removed_produces_valid_empty_project(
         "projects/example/source/a.pdf",
         "projects/example/source/b.pdf",
     )
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         assert connection.execute("SELECT count(*) FROM documents").fetchone()[0] == 0
     with QueryCore(database) as core:
         assert core.search_pdf_text("alpha") == []
@@ -449,7 +450,7 @@ def test_rejects_ineligible_incremental_base_metadata(
     project: tuple[Path, Path], key: str, value: str, message: str
 ) -> None:
     root, database = project
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("UPDATE metadata SET value=? WHERE key=?", (value, key))
         connection.commit()
     with pytest.raises(QueryCoreError, match=message):
@@ -458,7 +459,7 @@ def test_rejects_ineligible_incremental_base_metadata(
 
 def test_rejects_non_pdf_native_incremental_base(project: tuple[Path, Path]) -> None:
     root, database = project
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute(
             "INSERT INTO source_models "
             "(id,role,title,model_identity_kind,model_identity) VALUES (?,?,?,?,?)",
@@ -473,7 +474,7 @@ def test_rejects_noncanonical_cached_search_content(
     project: tuple[Path, Path],
 ) -> None:
     root, database = project
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute(
             "UPDATE search_content SET content='tampered cache' WHERE rowid=("
             "SELECT min(rowid) FROM search_content)"
@@ -487,7 +488,7 @@ def test_delta_update_detects_fts_external_content_corruption(
     project: tuple[Path, Path],
 ) -> None:
     root, database = project
-    with sqlite3.connect(database) as connection:
+    with closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("INSERT INTO search_fts(search_fts) VALUES('delete-all')")
         connection.commit()
     corrupted = database.read_bytes()

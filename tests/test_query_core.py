@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import fitz
@@ -33,38 +34,31 @@ def test_schema_build_rebuild_update_delete_and_stable_ids(
     metadata = validate_database(database)
     assert metadata["schema_version"] == "2"
     assert metadata["generator_version"] == "query-core/2.0"
-    before = (
-        sqlite3.connect(database)
-        .execute("SELECT id FROM elements ORDER BY id")
-        .fetchall()
-    )
+    with closing(sqlite3.connect(database)) as connection:
+        before = connection.execute("SELECT id FROM elements ORDER BY id").fetchall()
     rebuilt = tmp_path / "rebuilt.sqlite"
     records = synthetic_records(drawing)
     build_database(records, rebuilt)
-    assert (
-        sqlite3.connect(rebuilt)
-        .execute("SELECT id FROM elements ORDER BY id")
-        .fetchall()
-        == before
-    )
+    with closing(sqlite3.connect(rebuilt)) as connection:
+        assert connection.execute("SELECT id FROM elements ORDER BY id").fetchall() == before
     records["elements"] = [
         row for row in records["elements"] if row["id"] != "element-dl03"
     ]
     records["elements"][0]["name"] = "Shutter SD-03 Updated"
     build_database(records, rebuilt)
-    connection = sqlite3.connect(rebuilt)
-    assert (
-        connection.execute(
-            "SELECT count(*) FROM elements WHERE id='element-dl03'"
-        ).fetchone()[0]
-        == 0
-    )
-    assert (
-        connection.execute(
-            "SELECT name FROM elements WHERE id='element-sd03'"
-        ).fetchone()[0]
-        == "Shutter SD-03 Updated"
-    )
+    with closing(sqlite3.connect(rebuilt)) as connection:
+        assert (
+            connection.execute(
+                "SELECT count(*) FROM elements WHERE id='element-dl03'"
+            ).fetchone()[0]
+            == 0
+        )
+        assert (
+            connection.execute(
+                "SELECT name FROM elements WHERE id='element-sd03'"
+            ).fetchone()[0]
+            == "Shutter SD-03 Updated"
+        )
 
 
 def _generic_pdf_records() -> dict:

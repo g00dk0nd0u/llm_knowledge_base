@@ -13,6 +13,7 @@ from tools.query_core.cli import main as query_core_main
 from tools.query_core.errors import QueryCoreError
 from tools.query_core.project_bundle import (
     BUNDLE_FORMAT,
+    _bundle_documents,
     inspect_pdf_project_bundle,
     package_pdf_project_bundle,
     project_bundle_database,
@@ -409,8 +410,12 @@ def test_manifest_symlink_is_rejected_by_all_bundle_consumers(
 
 def test_case_insensitive_source_collision_is_rejected(tmp_path: Path) -> None:
     root = tmp_path / "repo"
-    _pdf(root / "projects/example/source/Foo/A.pdf", "first")
-    _pdf(root / "projects/example/source/foo/a.pdf", "second")
+    first = root / "projects/example/source/Foo/A.pdf"
+    second = root / "projects/example/source/foo/a.pdf"
+    _pdf(first, "first")
+    if second.exists() and first.samefile(second):
+        pytest.skip("filesystem cannot represent two case-only PDF paths; portable collision covered separately")
+    _pdf(second, "second")
     process_all(root)
     database = build_pdf_project_database(
         root, Path("projects/example"), tmp_path / "collision.sqlite"
@@ -419,6 +424,18 @@ def test_case_insensitive_source_collision_is_rejected(tmp_path: Path) -> None:
         package_pdf_project_bundle(
             root, Path("projects/example"), database, tmp_path / "collision"
         )
+
+
+def test_portable_case_collision_is_rejected_on_every_filesystem() -> None:
+    entries = [
+        {"source_file": identity, "document_id": "doc-" + hashlib.sha256(identity.encode()).hexdigest()[:24],
+         "source_sha256": digest * 64, "page_count": 1}
+        for identity, digest in (("projects/example/source/Foo/A.pdf", "a"),
+                                 ("projects/example/source/foo/a.pdf", "b"))
+    ]
+    assert len(_bundle_documents("example", entries[:1])) == 1
+    with pytest.raises(QueryCoreError, match="case-insensitive"):
+        _bundle_documents("example", entries)
 
 
 def test_existing_and_stale_outputs_are_rejected(

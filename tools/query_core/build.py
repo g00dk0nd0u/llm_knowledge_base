@@ -5,6 +5,7 @@ import math
 import os
 import sqlite3
 import tempfile
+from contextlib import closing
 from pathlib import Path
 from typing import Any
 
@@ -587,12 +588,13 @@ def build_database(records: dict[str, Any], output: Path) -> Path:
     os.close(fd)
     temporary = Path(temporary_name)
     try:
-        connection = sqlite3.connect(temporary)
-        _initialize_database(connection, _metadata(records))
-        _insert_records(connection, records)
-        connection.commit()
-        result = connection.execute("PRAGMA integrity_check").fetchone()[0]
-        connection.close()
+        # sqlite3's transaction context does not close the handle. Close before
+        # replacement or cleanup, including when validation raises on Windows.
+        with closing(sqlite3.connect(temporary)) as connection:
+            _initialize_database(connection, _metadata(records))
+            _insert_records(connection, records)
+            connection.commit()
+            result = connection.execute("PRAGMA integrity_check").fetchone()[0]
         if result != "ok":
             raise QueryCoreError(f"SQLite integrity check failed: {result}")
         os.replace(temporary, output)
