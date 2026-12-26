@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
 
 import pytest
@@ -16,7 +17,7 @@ def config_file(tmp_path: Path, **updates: object) -> Path:
     data = {
         "project_key": "project-a", "export_root": str(tmp_path / "exports"),
         "publish_root": str(tmp_path / "published"), "archive_timezone": "Asia/Tokyo",
-        "python_executable": "/usr/bin/python3", "repository_root": str(tmp_path),
+        "python_executable": str(Path(sys.executable).resolve()), "repository_root": str(tmp_path),
         "archive_retention_days": None, "include_links": True,
     }
     data.update(updates)
@@ -105,7 +106,10 @@ def test_stale_lock_file_does_not_block_publisher(tmp_path: Path) -> None:
     project.mkdir(parents=True)
     (project / ".publish.lock").write_text("terminated process metadata")
     with publish._project_lock(project):
-        assert json.loads((project / ".publish.lock").read_text())["pid"] == os.getpid()
+        # Windows byte-range locking also prevents another handle from reading
+        # metadata while the lock is held. Inspect the metadata after release.
+        pass
+    assert json.loads((project / ".publish.lock").read_text())["pid"] == os.getpid()
 
 
 def test_normal_lock_release_allows_next_publication(tmp_path: Path) -> None:

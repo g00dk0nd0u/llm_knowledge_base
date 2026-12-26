@@ -310,6 +310,36 @@ def project_bundle_source(bundle_directory: Path, identity: str) -> Path:
     return source
 
 
+def _bundle_documents(project_id: str, entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Validate portable paths independently of host filesystem case rules."""
+    documents: list[dict[str, Any]] = []
+    folded: set[str] = set()
+    for entry in entries:
+        identity = _canonical_identity(entry["source_file"], project_id)
+        relative_source = PurePosixPath(identity).relative_to(
+            PurePosixPath("projects") / project_id / "source"
+        )
+        bundle_path = (PurePosixPath("sources") / relative_source).as_posix()
+        key = bundle_path.casefold()
+        if key in folded:
+            raise QueryCoreError("case-insensitive project bundle path collision")
+        folded.add(key)
+        documents.append({
+            "document_id": entry["document_id"],
+            "identity": identity,
+            "source_sha256": entry["source_sha256"],
+            "page_count": entry["page_count"],
+            "bundle_path": bundle_path,
+            "page_map": {
+                "kind": "one_to_one", "source_page_start": 1,
+                "query_core_page_start": 1, "page_count": entry["page_count"],
+            },
+        })
+    documents.sort(key=lambda item: item["identity"])
+
+    return documents
+
+
 def package_pdf_project_bundle(
     repo_root: Path,
     project_directory: Path,
@@ -342,30 +372,7 @@ def package_pdf_project_bundle(
         "project bundle database created_from",
     )
 
-    documents: list[dict[str, Any]] = []
-    folded: set[str] = set()
-    for entry in entries:
-        identity = _canonical_identity(entry["source_file"], project_id)
-        relative_source = PurePosixPath(identity).relative_to(
-            PurePosixPath("projects") / project_id / "source"
-        )
-        bundle_path = (PurePosixPath("sources") / relative_source).as_posix()
-        key = bundle_path.casefold()
-        if key in folded:
-            raise QueryCoreError("case-insensitive project bundle path collision")
-        folded.add(key)
-        documents.append({
-            "document_id": entry["document_id"],
-            "identity": identity,
-            "source_sha256": entry["source_sha256"],
-            "page_count": entry["page_count"],
-            "bundle_path": bundle_path,
-            "page_map": {
-                "kind": "one_to_one", "source_page_start": 1,
-                "query_core_page_start": 1, "page_count": entry["page_count"],
-            },
-        })
-    documents.sort(key=lambda item: item["identity"])
+    documents = _bundle_documents(project_id, entries)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary = Path(tempfile.mkdtemp(prefix=f".{output.name}.", dir=output.parent))
